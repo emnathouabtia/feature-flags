@@ -1,2 +1,4 @@
-fastapi==0.115.6
-uvicorn[standard]==0.34.0
+fastapi==0.168.3
+starlette==1.11.2
+uvicorn[standard]==0.58.0
+prometheus-fastapi-instrumentator==8.1.1
