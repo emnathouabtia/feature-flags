@@ -107,3 +107,9 @@ def test_metrics_endpoint():
 
 def test_request_id_header_is_returned():
     assert "x-request-id" in client.get("/health").headers
+
+def test_security_headers_are_set():
+    r = client.get("/health")
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert r.headers["cross-origin-resource-policy"] == "same-origin"
+    assert r.headers["cache-control"] == "no-store"

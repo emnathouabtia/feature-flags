@@ -48,7 +48,13 @@ async def log_requests(request: Request, call_next):
         "duration_ms": round((time.perf_counter() - start) * 1000, 1),
     }})
     return response
-
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 # --- Observabilité : métriques Prometheus (/metrics) ---
 CHECKS = Counter("flag_checks_total", "Évaluations de flags", ["flag", "result"])
