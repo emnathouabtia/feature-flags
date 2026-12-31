@@ -1,15 +1,61 @@
 import hashlib
+import json
+import logging
 import os
 import sqlite3
+import time
+import uuid
 from contextlib import closing
+from datetime import datetime, timezone
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from prometheus_client import Counter
+from prometheus_fastapi_instrumentator import Instrumentator
 from pydantic import BaseModel, Field
 
 DB_PATH = os.getenv("DB_PATH", "flags.db")
 app = FastAPI(title="Feature Flags API", version="1.0.0")
 
 
+# --- Observabilité : logs JSON ---
+class JsonFormatter(logging.Formatter):
+    def format(self, record):
+        entry = {"ts": datetime.now(timezone.utc).isoformat(),
+                 "level": record.levelname, "msg": record.getMessage()}
+        entry.update(getattr(record, "fields", {}))
+        return json.dumps(entry)
+
+
+log = logging.getLogger("flags")
+_handler = logging.StreamHandler()
+_handler.setFormatter(JsonFormatter())
+log.addHandler(_handler)
+log.setLevel(logging.INFO)
+log.propagate = False
+
+
+@app.middleware("http")
+async def log_requests(request: Request, call_next):
+    start = time.perf_counter()
+    request_id = request.headers.get("x-request-id", str(uuid.uuid4()))
+    response = await call_next(request)
+    response.headers["x-request-id"] = request_id
+    log.info("request", extra={"fields": {
+        "request_id": request_id,
+        "method": request.method,
+        "path": request.url.path,
+        "status": response.status_code,
+        "duration_ms": round((time.perf_counter() - start) * 1000, 1),
+    }})
+    return response
+
+
+# --- Observabilité : métriques Prometheus (/metrics) ---
+CHECKS = Counter("flag_checks_total", "Évaluations de flags", ["flag", "result"])
+Instrumentator().instrument(app).expose(app)
+
+
+# --- Base de données ---
 def run(sql, args=()):
     """Exécute une requête SQL et retourne les lignes."""
     with closing(sqlite3.connect(DB_PATH)) as conn:
@@ -25,6 +71,7 @@ run("""CREATE TABLE IF NOT EXISTS flags (
 )""")
 
 
+# --- Modèles ---
 class FlagIn(BaseModel):
     name: str = Field(min_length=1, max_length=64, pattern=r"^[a-z0-9_-]+$")
     enabled: bool = False
@@ -43,6 +90,7 @@ def get_flag_or_404(name: str):
     return dict(rows[0])
 
 
+# --- Endpoints ---
 @app.get("/health")
 def health():
     return {"status": "ok"}
@@ -88,4 +136,5 @@ def check_flag(name: str, user_id: str):
     digest = hashlib.sha256(f"{name}:{user_id}".encode()).hexdigest()
     bucket = int(digest, 16) % 100
     enabled = bool(flag["enabled"]) and bucket < flag["rollout"]
+    CHECKS.labels(flag=name, result=str(enabled).lower()).inc()
     return {"flag": name, "user_id": user_id, "enabled": enabled}

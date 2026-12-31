@@ -95,3 +95,15 @@ def test_check_distribution_is_roughly_uniform():
     hits = sum(client.get(f"/flags/dark-mode/check?user_id=user{i}").json()["enabled"]
                for i in range(1000))
     assert 400 <= hits <= 600
+
+
+def test_metrics_endpoint():
+    create(rollout=100)
+    client.get("/flags/dark-mode/check?user_id=u1")
+    body = client.get("/metrics").text
+    assert "http_requests_total" in body
+    assert "flag_checks_total" in body
+
+
+def test_request_id_header_is_returned():
+    assert "x-request-id" in client.get("/health").headers
