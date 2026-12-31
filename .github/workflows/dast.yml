@@ -1,0 +1,43 @@
+name: DAST
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  zap-api-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t feature-flags:ci .
+
+      - name: Start API
+        run: |
+          docker network create zapnet
+          docker run -d --name api --network zapnet -p 8000:8000 feature-flags:ci
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:8000/health && break
+            sleep 1
+          done
+
+      - name: ZAP API scan
+        run: |
+          mkdir zap-out && chmod 777 zap-out
+          docker run --rm --network zapnet -v "$(pwd)/zap-out:/zap/wrk:rw" \
+            ghcr.io/zaproxy/zaproxy:stable zap-api-scan.py \
+            -t http://api:8000/openapi.json -f openapi \
+            -r zap-report.html -I
+
+      - name: Upload ZAP report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zap-report
+          path: zap-out/zap-report.html
